@@ -5,8 +5,8 @@
    ========================================================================= */
 
 /* ----------------------------- 版本 ------------------------------------ */
-const APP_VERSION = '5.8';          // 每次改版都會更新，畫面右上角看得到
-const APP_DATE = '2026-11-19';
+const APP_VERSION = '5.9';          // 每次改版都會更新，畫面右上角看得到
+const APP_DATE = '2026-12-22';
 
 /* ----------------------------- 設定區 -----------------------------------
    要改的東西都在這裡，下面的程式不用動。
@@ -439,7 +439,7 @@ async function bootstrap() {
 const normHead = s => String(s == null ? '' : s).replace(/[\s　]+/g, '');
 
 async function loadProducts() {
-  const rows = await readRange(S.productTitle, 'A1:Z3000', 'FORMULA');
+  const rows = await readRange(S.productTitle, 'A1:Z', 'FORMULA');
   let hi = -1;
   for (let i = 0; i < Math.min(rows.length, 10); i++) {
     if ((rows[i] || []).some(c => normHead(c) === normHead(CONFIG.H.name))) { hi = i; break; }
@@ -499,7 +499,7 @@ async function loadProducts() {
 }
 
 async function loadBoard() {
-  const rows = await readRange(S.boardTitle, `A2:${BOARD_LAST_COL}2000`);
+  const rows = await readRange(S.boardTitle, `A2:${BOARD_LAST_COL}`);
   S.board = rows.map((r, i) => {
     const o = { _row: i + 2 };
     BOARD_HEADERS.forEach((h, ci) => o[h] = r[ci] ?? '');

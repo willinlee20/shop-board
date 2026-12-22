@@ -199,7 +199,7 @@ window.initSales = async function (sheets) {
         catch (e) { console.warn('補「職位」欄標題失敗', e); }
       }
     }
-    const rows = await readRange(hit, 'A2:F400');
+    const rows = await readRange(hit, 'A2:F');
     SALE.lists[key] = rows.filter(r => String(r[0] || '').trim()).map(r => ({
       name: String(r[0]).trim(), contact: String(r[1] || '').trim(),
       // 經銷名單：C 收貨門市／D 宅配地址／E 收貨人／F 電話
@@ -216,21 +216,23 @@ window.initSales = async function (sheets) {
 async function loadSales() {
   for (const k of Object.keys(SH_HEAD)) {
     const t = SALE.titles[k];
-    const rows = await readRange(t, `A2:${lastCol(k)}3000`);
+    // 不寫死讀到第幾列——寫死的話資料長過那個數字，後面的單就會<b>整批看不見</b>，
+    // 而且試算表裡明明有，最難查。開放結尾的範圍會一路讀到最後一筆有資料的列。
+    const rows = await readRange(t, `A2:${lastCol(k)}`);
     SALE.rows[k] = rows.map((r, i) => {
       const o = { _row: i + 2, _kind: k };
       SH_HEAD[k].forEach((h, ci) => o[h] = r[ci] ?? '');
       return o;
     }).filter(o => o.id);
   }
-  const cr = await readRange(SALES.CLOSE_SHEET, `A2:${CLOSE_LAST}2000`);
+  const cr = await readRange(SALES.CLOSE_SHEET, `A2:${CLOSE_LAST}`);
   SALE.closes = cr.map((r, n) => {
     const o = { _row: n + 2 };
     CLOSE_HEAD.forEach((h, ci) => o[h] = r[ci] ?? '');
     return o;
   }).filter(o => o.id && o['門市'] && o['營業日']);
 
-  const nr = await readRange(SALES.NOTICE_SHEET, `A2:${NOTICE_LAST}500`);
+  const nr = await readRange(SALES.NOTICE_SHEET, `A2:${NOTICE_LAST}`);
   SALE.notices = nr.map((r, n) => {
     const o = { _row: n + 2 };
     NOTICE_HEAD.forEach((h, ci) => o[h] = r[ci] ?? '');
