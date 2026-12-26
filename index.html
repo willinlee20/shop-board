@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="app-version" content="5.9">
+<meta name="app-version" content="6.0">
 <title>西門龍門儀錶板</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -555,6 +555,15 @@ textarea{min-height:84px;resize:vertical}
 .nt-by{flex:1 1 auto;font-size:11.5px;color:var(--ink-3)}
 .nt-act{flex:0 0 auto;display:flex;gap:6px}
 
+/* 已結帳又來客人：選營業日的兩顆鈕，日期大、副標小一行 */
+.day-chips .chip{display:flex;flex-direction:column;align-items:flex-start;
+  gap:2px;line-height:1.25;font-variant-numeric:tabular-nums}
+.day-chips .chip i{font-style:normal;font-size:11.5px;font-weight:600;opacity:.7}
+/* 選了「併進已結帳那天」的提醒是警告，不是好消息——用琥珀色，不要用綠色 */
+.hint-row.warn{background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;
+  padding:8px 11px;color:#92400e;margin-top:7px;line-height:1.7}
+.hint-row.warn b{color:#78350f}
+
 /* ---------- 店外面交 ---------- */
 .meet-box{border:1px dashed #a5b4fc;background:#eef2ff;border-radius:12px;padding:12px}
 .meet-grid{display:grid;gap:9px;grid-template-columns:repeat(auto-fit,minmax(165px,1fr))}
@@ -905,7 +914,7 @@ textarea{min-height:84px;resize:vertical}
 <div id="toastHost"></div>
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=5.9"></script>
-<script src="sales.js?v=5.9"></script>
+<script src="app.js?v=6.0"></script>
+<script src="sales.js?v=6.0"></script>
 </body>
 </html>

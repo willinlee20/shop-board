@@ -213,6 +213,20 @@ window.initSales = async function (sheets) {
   SALE.loaded = true;
 };
 
+/**
+ * 只重抓「日結」那一張分頁。它很小，所以可以常常抓。
+ * 單獨抽出來是因為：判斷「這張單算哪一天」只需要日結，
+ * 不需要把三千多列的銷售資料整個拉一次。
+ */
+async function loadCloses() {
+  const cr = await readRange(SALES.CLOSE_SHEET, `A2:${CLOSE_LAST}`);
+  SALE.closes = cr.map((r, n) => {
+    const o = { _row: n + 2 };
+    CLOSE_HEAD.forEach((h, ci) => o[h] = r[ci] ?? '');
+    return o;
+  }).filter(o => o.id && o['門市'] && o['營業日']);
+}
+
 async function loadSales() {
   for (const k of Object.keys(SH_HEAD)) {
     const t = SALE.titles[k];
@@ -225,12 +239,7 @@ async function loadSales() {
       return o;
     }).filter(o => o.id);
   }
-  const cr = await readRange(SALES.CLOSE_SHEET, `A2:${CLOSE_LAST}`);
-  SALE.closes = cr.map((r, n) => {
-    const o = { _row: n + 2 };
-    CLOSE_HEAD.forEach((h, ci) => o[h] = r[ci] ?? '');
-    return o;
-  }).filter(o => o.id && o['門市'] && o['營業日']);
+  await loadCloses();
 
   const nr = await readRange(SALES.NOTICE_SHEET, `A2:${NOTICE_LAST}`);
   SALE.notices = nr.map((r, n) => {
@@ -366,6 +375,12 @@ function wireSalesUI() {
 }
 /** 按「↻ 更新」之後：停在業績分析就把銷售資料重抓一次再重算，不然數字不會變 */
 window.onAfterRefresh = async () => {
+  // 日結很小，每次按「更新」都重抓一次——不然別人結了帳，這台永遠不知道，
+  // 開出來的單就會記到錯的營業日
+  try {
+    await loadCloses();
+    if (SALE.mode === 'sales' && SALE.view === 'home') renderSales();
+  } catch (e) { console.warn('重抓日結失敗', e); }
   if (SALE.mode !== 'perf') return;
   try { await loadSales(); renderPerf(); } catch (e) { console.warn('業績分析重算失敗', e); }
 };
@@ -726,6 +741,7 @@ function openSaleForm(kind) {
     rsrc: {},                          // 每個品項退回哪裡：{ 庫存表列號: 欄位名稱 }
     groups: [newSpecGroup()],
     cName: '', tel: '', note: '', noteTags: [], fee: '', bonus: '', discount: '', topup: '',
+    dayPicked: false,          // 同事自己選過「算哪一個營業日」了嗎
     payStatus: SALES.PAY[0], payDate: '',
     miniCollect: SALES.MINI_COLLECT[0],
     collect: SALES.COLLECT_COD,        // 網路單預設貨到付款
@@ -1081,7 +1097,8 @@ function renderSaleBody() {
     html += `<div class="field"><label>門市 <span class="req">*</span></label>
         <div class="chips big-chips" id="storeChips2">
           ${CONFIG.STORES.map(s => `<button class="chip${s.label === f.store ? ' on' : ''}" data-store="${s.label}">${s.label}</button>`).join('')}
-        </div>${srcNote()}</div>` + staffField + itemsBlock() + payWayField() + noteField;
+        </div>${srcNote()}</div>` + dayChoiceBlock()
+      + staffField + itemsBlock() + payWayField() + noteField;
   }
 
   if (f.kind === 'online') {
@@ -1271,8 +1288,13 @@ function wireSaleBody() {
 
   document.querySelectorAll('#storeChips2 .chip').forEach(c => c.onclick = () => {
     f.store = c.dataset.store;
-    // 兩間店的日結進度可能不一樣，所以換店要重算預設日期；同事自己改過日期就不動
-    if (f.kind === 'shop' && !f.editRow && !f.dateTouched) f.date = openDay(f.store);
+    // 兩間店的日結進度可能不一樣，所以換店要重算預設日期；同事自己改過日期就不動。
+    // 換店也要把「選過營業日」清掉——另一間店不見得結過帳。
+    if (f.kind === 'shop' && !f.editRow && !f.dateTouched) { f.date = openDay(f.store); f.dayPicked = false; }
+    renderSaleBody();
+  });
+  document.querySelectorAll('#dayChips .chip').forEach(c => c.onclick = () => {
+    f.date = c.dataset.dayc; f.dayPicked = true;
     renderSaleBody();
   });
   document.querySelectorAll('#payChips .chip').forEach(c => c.onclick = () => { f.payStatus = c.dataset.pay; renderSaleBody(); });
@@ -1523,6 +1545,33 @@ async function submitSale() {
   if (!items.length) return alert(f.ret ? '請選擇要退的品項' : '請選擇訂單內容');
   if (!f.staff) return alert('請選擇負責業務');
   if (f.ret) return submitReturn(items);
+
+  /* 送出前重抓一次日結。表單開著的這段時間別人可能按了「本日營業結束」，
+     不重抓就會用打開表單當下的舊資料，把單悄悄寫進已經結帳的那一天。
+     日結那張分頁很小，多抓一次很便宜。 */
+  if (k === 'shop' && !f.editRow) {
+    const wasClosed = closedToday(f.store);
+    try { await loadCloses(); } catch (e) { console.warn('重抓日結失敗', e); }
+    const nowClosed = closedToday(f.store);
+    // 填單的時候還沒結、送出的時候結了 → 停下來問，不要自己決定
+    if (!wasClosed && nowClosed && !f.dayPicked) {
+      const next = openDay(f.store);
+      const res = await confirmModal({
+        title: '這間店剛剛結帳了',
+        lines: `<div class="alert-box">你在填這張單的時候，有人把 <b>${sEsc(f.store)}</b> 的
+            <b>${sEsc(f.date)}</b> 按了「<b>本日營業結束</b>」。</div>
+          <p style="font-size:15px">這張單要算哪一個營業日？</p>
+          <p style="font-size:13.5px;color:var(--ink-3)">算進已經結帳的那天，那天的日結數字就會對不上
+            （日結是按下去當下的快照）。要的話可以之後用「取消日結」重結一次。</p>`,
+        choices: { name: 'day', require: true, options: [
+          { v: next, label: next + '（新的營業日，建議）' },
+          { v: f.date, label: f.date + '（併進已結帳的那天）' }] },
+        okText: '確定，就這樣送出'
+      });
+      if (!res) return;
+      f.date = res.day;
+    }
+  }
   if (k === 'online' && !f.cName.trim()) return alert('請填寫客戶名稱');
   if (k === 'online' && !f.tel.trim()) return alert('請填寫電話');
   if (k === 'mini' && !f.selfPick && !f.cName.trim()) return alert('請填寫客戶名稱，或勾選「小賣自取」');
@@ -3339,6 +3388,42 @@ function openDay(store) {
 }
 const closeOf = (store, day) =>
   (SALE.closes || []).find(c => c['門市'] === store && String(c['營業日']) === String(day)) || null;
+
+/** 這間門市今天已經按過「本日營業結束」了嗎（還沒跨日又來客人的情況） */
+function closedToday(store) {
+  const last = lastClosedDay(store);
+  return !!(last && last >= todayStr());
+}
+
+/**
+ * 已經結帳、但還沒跨日又來客人：讓同事自己選這張單算哪一天。
+ * 以前是直接幫他決定（算隔天），而且是「打開表單的當下」就決定好，
+ * 中間別人按了結帳也不會重算——結果會悄悄塞進已經結帳的那一天。
+ */
+function dayChoiceBlock() {
+  const f = SALE.form;
+  if (f.kind !== 'shop' || f.ret || f.editRow) return '';
+  if (!closedToday(f.store)) return '';
+  const today = todayStr(), next = openDay(f.store);
+  const rec = closeOf(f.store, lastClosedDay(f.store));
+  const when = rec ? (String(rec['結束時間'] || '').split(' ')[1] || '') : '';
+  const who = rec ? String(rec['結束者'] || '') : '';
+  const chip = (d, sub) => `<button class="chip${f.date === d ? ' on' : ''}" data-dayc="${sEsc(d)}">
+      ${sEsc(d)}<i>${sub}</i></button>`;
+  return `<div class="field">
+    <label>這張單算哪一個營業日？ <span class="req">*</span></label>
+    <div class="alert-box">⚠ <b>${sEsc(f.store)}</b> 今天（${sEsc(today)}）已經結帳了
+      ${when ? `—— <b>${sEsc(when)}</b>${who ? '　' + sEsc(who) : ''} 按的「本日營業結束」` : ''}。</div>
+    <div class="chips big-chips day-chips" id="dayChips">
+      ${chip(next, '新的營業日')}
+      ${chip(today, '併進已結帳那天')}
+    </div>
+    <div class="hint-row${f.date === today ? ' warn' : ''}">${f.date === today
+      ? '算進今天的話，<b>今天的日結數字會對不上</b>——日結是按下去當下的快照，不會自己補。'
+        + '要讓它對得上，到「今日營業」按<b>取消日結</b>再結一次就好。'
+      : '算進新的營業日，今天已經結好的數字不會被動到。'}</div>
+  </div>`;
+}
 
 /** 某間門市某一天的來店單統計（作廢的不算） */
 function dayStats(store, day) {
