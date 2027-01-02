@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="app-version" content="6.1">
+<meta name="app-version" content="6.3">
 <title>西門龍門儀錶板</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1d4ed8">
@@ -579,12 +579,18 @@ textarea{min-height:84px;resize:vertical}
   border:1px solid var(--line);border-radius:12px;background:#fff}
 .stk-table{width:auto;min-width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .stk-table th{font-size:11px;font-weight:700;color:var(--ink-3);text-align:left;
-  padding:8px 5px;background:#f8fafc;border-bottom:1px solid var(--line);white-space:nowrap;
+  padding:9px 5px;letter-spacing:.02em;background:#f8fafc;border-bottom:1px solid var(--line);white-space:nowrap;
   position:sticky;top:0;z-index:1}
-.stk-table th.n,.stk-table td.n{text-align:right;white-space:nowrap;min-width:40px}
-.stk-table td{padding:6px 5px;border-bottom:1px solid var(--line);font-size:13px}
+.stk-table th.n,.stk-table td.n{text-align:right;white-space:nowrap;min-width:44px;
+  padding-left:7px;padding-right:7px}
+/* 最後一欄（總數）是整列的結論，所以左邊切一條線、底色淡一層，
+   右邊也要留白——不留的話數字會直接貼在表格邊上，看起來很擠 */
+.stk-table th:last-child,.stk-table td:last-child{
+  padding-right:13px;border-left:1px solid var(--line);background:#fbfcfe}
+.stk-table thead th:last-child{background:#f4f7fb}
+.stk-table td{padding:7px 5px;border-bottom:1px solid var(--line);font-size:13px}
 .stk-table tr:last-child td{border-bottom:0}
-.stk-nm{min-width:106px;max-width:150px;padding-left:9px!important;
+.stk-nm{min-width:92px;max-width:134px;padding-left:11px!important;padding-right:10px!important;
   position:sticky;left:0;background:#fff;z-index:2;box-shadow:1px 0 0 var(--line)}
 .stk-table thead th:first-child{position:sticky;left:0;z-index:3;background:#f8fafc;
   box-shadow:1px 0 0 var(--line)}
@@ -592,7 +598,7 @@ textarea{min-height:84px;resize:vertical}
 .stk-nm i{display:block;font-style:normal;font-size:11.5px;color:var(--ink-3);margin-top:1px;
   overflow-wrap:anywhere}
 .stk-table td.n{font-weight:700;color:var(--ink)}
-.stk-table td.n.zero{color:var(--ink-3);font-weight:500}
+.stk-table td.n.zero{color:#c3ccd9;font-weight:500}   /* 0 再淡一點，有貨的數字才跳得出來 */
 .stk-table td.tot{color:var(--brand);font-weight:800}
 .stk-table td.fx{color:var(--ink-3);font-weight:500}
 .stk-table td.fx i{display:block;font-style:normal;font-size:10px}
@@ -992,7 +998,7 @@ textarea{min-height:84px;resize:vertical}
 <div id="toastHost"></div>
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=6.1"></script>
-<script src="sales.js?v=6.1"></script>
+<script src="app.js?v=6.3"></script>
+<script src="sales.js?v=6.3"></script>
 </body>
 </html>

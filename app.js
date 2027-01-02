@@ -5,7 +5,7 @@
    ========================================================================= */
 
 /* ----------------------------- 版本 ------------------------------------ */
-const APP_VERSION = '6.1';          // 每次改版都會更新，畫面右上角看得到
+const APP_VERSION = '6.3';          // 每次改版都會更新，畫面右上角看得到
 const APP_DATE = '2027-01-02';
 
 /* ----------------------------- 設定區 -----------------------------------
@@ -2562,6 +2562,8 @@ window.addEventListener('DOMContentLoaded', () => {
     const host = document.getElementById('modalHost');
     if (!host) return;
     const ios = isiOS();
+    // iPhone 上 Safari 和 Chrome 都可以加到主畫面（Chrome 從 2023 年起就支援了），
+    // 只有 LINE、FB 那種 App 內建的瀏覽器不行。兩邊差在分享鈕的位置不一樣。
     const steps = ios
       ? (isSafari()
         ? `<ol class="pwa-steps">
@@ -2571,14 +2573,16 @@ window.addEventListener('DOMContentLoaded', () => {
            </ol>
            <div class="hint-row">加完桌面就會有一個貓咪圖示，點下去就是這個儀錶板，
              而且沒有網址列，用起來跟 App 一樣。</div>`
-        : `<div class="alert-box">iPhone 只有 <b>Safari</b> 可以加到主畫面，
-             Chrome 和 LINE 內建的瀏覽器都不行。</div>
-           <ol class="pwa-steps">
-             <li>把這個網址<b>用 Safari 打開</b>
-               （在目前的瀏覽器按「⋯」→「在 Safari 中開啟」）</li>
-             <li>按最下面中間的分享鈕 <b>⬆️</b></li>
-             <li>往下滑，選 <b>「加入主畫面」</b> → 右上角 <b>「加入」</b></li>
-           </ol>`)
+        : `<ol class="pwa-steps">
+             <li>按<b>分享鈕 ⬆️</b>（方框往上的箭頭，在<b>網址列旁邊</b>；
+               找不到的話按 <b>⋯</b> 選單裡面也有）</li>
+             <li>往下滑，找到 <b>「加入主畫面」</b></li>
+             <li>右上角按 <b>「加入」</b></li>
+           </ol>
+           <div class="hint-row">加完桌面就會有一個貓咪圖示，點下去就是這個儀錶板，
+             而且沒有網址列，用起來跟 App 一樣。<br>
+             如果你是從 <b>LINE 或 FB 點連結</b>進來的，那種內建瀏覽器沒有這個功能——
+             先按「⋯」→「<b>用其他瀏覽器開啟</b>」再照上面做。</div>`)
       : `<ol class="pwa-steps">
            <li>按瀏覽器右上角的 <b>⋮</b></li>
            <li>選 <b>「加到主畫面」</b> 或 <b>「安裝應用程式」</b></li>
