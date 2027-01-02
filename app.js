@@ -5,8 +5,8 @@
    ========================================================================= */
 
 /* ----------------------------- 版本 ------------------------------------ */
-const APP_VERSION = '6.0';          // 每次改版都會更新，畫面右上角看得到
-const APP_DATE = '2026-12-26';
+const APP_VERSION = '6.1';          // 每次改版都會更新，畫面右上角看得到
+const APP_DATE = '2027-01-02';
 
 /* ----------------------------- 設定區 -----------------------------------
    要改的東西都在這裡，下面的程式不用動。
@@ -2509,3 +2509,99 @@ window.addEventListener('DOMContentLoaded', () => {
     else if (++tries > 60) { clearInterval(wait); gateError('無法載入 Google 登入程式庫，請檢查網路後重新整理。'); }
   }, 100);
 });
+
+/* ===================== 加到手機桌面（PWA） ==========================
+   Android 的 Chrome 有正式的安裝 API，按鈕可以直接跳安裝視窗。
+   iPhone 沒有——Apple 不開放任何網頁 API 去加桌面捷徑，只能由使用者
+   自己在 Safari 按「分享 → 加入主畫面」。所以 iPhone 這邊只能給步驟，
+   這不是程式寫不出來，是 iOS 本來就不給。                             */
+(function () {
+  let deferred = null;                       // Android 攔下來的安裝事件
+  const isiOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isSafari = () => /^((?!chrome|android|crios|fxios|edgios).)*safari/i.test(navigator.userAgent);
+  const installed = () => window.matchMedia('(display-mode: standalone)').matches
+    || window.navigator.standalone === true;
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(e => console.warn('SW 註冊失敗', e));
+    });
+  }
+
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();                      // 先攔下來，等使用者按我們的按鈕
+    deferred = e;
+    const b = document.getElementById('pwaBtn');
+    if (b && !installed()) b.classList.remove('hidden');
+  });
+  window.addEventListener('appinstalled', () => {
+    deferred = null;
+    const b = document.getElementById('pwaBtn');
+    if (b) b.classList.add('hidden');
+  });
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const b = document.getElementById('pwaBtn');
+    if (!b) return;
+    // 已經是從桌面開的就不用再顯示了
+    if (!installed()) b.classList.remove('hidden');
+    b.onclick = async () => {
+      if (deferred) {                        // Android：直接叫系統的安裝視窗
+        deferred.prompt();
+        try { await deferred.userChoice; } catch (e) {}
+        deferred = null;
+        b.classList.add('hidden');
+        return;
+      }
+      showAddToHome();                       // 其他：給步驟
+    };
+  });
+
+  function showAddToHome() {
+    const host = document.getElementById('modalHost');
+    if (!host) return;
+    const ios = isiOS();
+    const steps = ios
+      ? (isSafari()
+        ? `<ol class="pwa-steps">
+             <li>按畫面<b>最下面中間</b>的分享鈕 <b>⬆️</b>（方框往上的箭頭）</li>
+             <li>往下滑，找到 <b>「加入主畫面」</b></li>
+             <li>右上角按 <b>「加入」</b></li>
+           </ol>
+           <div class="hint-row">加完桌面就會有一個貓咪圖示，點下去就是這個儀錶板，
+             而且沒有網址列，用起來跟 App 一樣。</div>`
+        : `<div class="alert-box">iPhone 只有 <b>Safari</b> 可以加到主畫面，
+             Chrome 和 LINE 內建的瀏覽器都不行。</div>
+           <ol class="pwa-steps">
+             <li>把這個網址<b>用 Safari 打開</b>
+               （在目前的瀏覽器按「⋯」→「在 Safari 中開啟」）</li>
+             <li>按最下面中間的分享鈕 <b>⬆️</b></li>
+             <li>往下滑，選 <b>「加入主畫面」</b> → 右上角 <b>「加入」</b></li>
+           </ol>`)
+      : `<ol class="pwa-steps">
+           <li>按瀏覽器右上角的 <b>⋮</b></li>
+           <li>選 <b>「加到主畫面」</b> 或 <b>「安裝應用程式」</b></li>
+           <li>按 <b>「安裝」／「新增」</b></li>
+         </ol>
+         <div class="hint-row">如果選單裡找不到，表示這個瀏覽器不支援，
+           請改用 <b>Chrome</b> 開這個網址。</div>`;
+
+    host.innerHTML = `<div class="modal"><div class="sheet" style="max-width:440px">
+      <div class="sheet-head"><h2>加到手機桌面</h2>
+        <button class="btn btn-ghost" id="pwaClose">✕</button></div>
+      <div class="sheet-body">
+        <div class="pwa-ico">
+          <img src="icons/icon-192.png" alt="">
+          <div><b>西門龍門</b>加完之後桌面會出現這個圖示，<br>點一下就直接進儀錶板，不用再找網址。</div>
+        </div>
+        ${steps}
+        <div class="hint-row" style="margin-top:12px">網址：<b>${location.origin + location.pathname}</b></div>
+      </div>
+      <div class="sheet-foot"><button class="btn btn-primary" id="pwaOk">知道了</button></div>
+    </div></div>`;
+    const close = () => { host.innerHTML = ''; };
+    document.getElementById('pwaClose').onclick = close;
+    document.getElementById('pwaOk').onclick = close;
+  }
+})();

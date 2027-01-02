@@ -3,8 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="app-version" content="6.0">
+<meta name="app-version" content="6.1">
 <title>西門龍門儀錶板</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1d4ed8">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" sizes="192x192" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="西門龍門">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
@@ -555,6 +562,74 @@ textarea{min-height:84px;resize:vertical}
 .nt-by{flex:1 1 auto;font-size:11.5px;color:var(--ink-3)}
 .nt-act{flex:0 0 auto;display:flex;gap:6px}
 
+/* ---------- 庫存頁 ---------- */
+.stk-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+#stkQ{display:block;width:100%;box-sizing:border-box;margin-bottom:8px;
+  padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.stk-swipe{display:none}
+@media (max-width:620px){.stk-swipe{display:inline}}
+.cats-row{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;margin-bottom:8px;
+  -webkit-overflow-scrolling:touch;scrollbar-width:none}
+.cats-row::-webkit-scrollbar{display:none}
+.cats-row .cat{flex:0 0 auto;border:1.5px solid var(--line);background:#fff;color:var(--ink-2);
+  border-radius:999px;padding:6px 14px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
+.cats-row .cat.on{border-color:var(--brand);background:var(--brand);color:#fff}
+.stk-meta{font-size:12px;color:var(--ink-3);margin-bottom:8px;font-variant-numeric:tabular-nums}
+.stk-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;
+  border:1px solid var(--line);border-radius:12px;background:#fff}
+.stk-table{width:auto;min-width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.stk-table th{font-size:11px;font-weight:700;color:var(--ink-3);text-align:left;
+  padding:8px 5px;background:#f8fafc;border-bottom:1px solid var(--line);white-space:nowrap;
+  position:sticky;top:0;z-index:1}
+.stk-table th.n,.stk-table td.n{text-align:right;white-space:nowrap;min-width:40px}
+.stk-table td{padding:6px 5px;border-bottom:1px solid var(--line);font-size:13px}
+.stk-table tr:last-child td{border-bottom:0}
+.stk-nm{min-width:106px;max-width:150px;padding-left:9px!important;
+  position:sticky;left:0;background:#fff;z-index:2;box-shadow:1px 0 0 var(--line)}
+.stk-table thead th:first-child{position:sticky;left:0;z-index:3;background:#f8fafc;
+  box-shadow:1px 0 0 var(--line)}
+.stk-nm b{display:block;font-size:12.5px;font-weight:700;line-height:1.35;overflow-wrap:anywhere}
+.stk-nm i{display:block;font-style:normal;font-size:11.5px;color:var(--ink-3);margin-top:1px;
+  overflow-wrap:anywhere}
+.stk-table td.n{font-weight:700;color:var(--ink)}
+.stk-table td.n.zero{color:var(--ink-3);font-weight:500}
+.stk-table td.tot{color:var(--brand);font-weight:800}
+.stk-table td.fx{color:var(--ink-3);font-weight:500}
+.stk-table td.fx i{display:block;font-style:normal;font-size:10px}
+/* 用 .stk-table 提高權重，蓋掉全域的 input 樣式（它的 padding 有 12px，
+   不蓋掉的話格子會被內距吃光，三位數的庫存就只看得到前兩位） */
+.stk-table .stk-in{width:100%;min-width:52px;box-sizing:border-box;
+  padding:5px 6px;font-size:13px;border:1px solid var(--line);border-radius:7px;
+  text-align:right;background:#fff;font-variant-numeric:tabular-nums;font-weight:700;margin:0}
+/* 改模式下每一欄都要塞得下四位數 ＋ 輸入框的內距，塞不下就讓表格橫捲 */
+.stk-table.editing th.n,.stk-table.editing td.n{min-width:62px}
+.stk-table .stk-in:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+/* 把 number 欄位的上下箭頭拿掉。不拿掉的話瀏覽器會幫箭頭留十幾 px，
+   三位數的庫存（180、96…）就會被切掉半個字 */
+.stk-in::-webkit-outer-spin-button,.stk-in::-webkit-inner-spin-button{
+  -webkit-appearance:none;margin:0}
+.stk-in{-moz-appearance:textfield;appearance:textfield}
+.stk-table .stk-in.dirty{border-color:#f59e0b;background:#fffbeb;color:#92400e}
+/* 存檔列：有變更才亮起來，並固定在畫面底部 */
+.stk-save{position:sticky;bottom:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  margin-top:12px;padding:11px 13px;border:1px solid var(--line);border-radius:12px;
+  background:#fff;box-shadow:0 -4px 16px rgba(15,23,42,.08);font-size:13.5px;color:var(--ink-3)}
+.stk-save.has{border-color:#f59e0b;background:#fffbeb;color:#92400e}
+.stk-save .sp{margin-left:auto;display:flex;gap:7px}
+
+/* ---------- 加到桌面 ---------- */
+/* 手機上標題列只排得下四顆鈕，這顆就縮成一個圖示，不要把列擠成兩行 */
+@media (max-width:560px){#pwaBtn .lbl{display:none}#pwaBtn{padding-left:9px;padding-right:9px}}
+.pwa-steps{margin:10px 0 0;padding:0 0 0 20px;font-size:14px;line-height:1.85;color:var(--ink-2)}
+.pwa-steps li{margin-bottom:3px}
+.pwa-steps b{color:var(--ink)}
+.pwa-ico{display:flex;align-items:center;gap:12px;padding:11px 13px;border:1px solid var(--line);
+  border-radius:12px;background:#f8fafc;margin-bottom:12px}
+.pwa-ico img{width:54px;height:54px;border-radius:13px;flex:0 0 auto;
+  box-shadow:0 2px 8px rgba(15,23,42,.14)}
+.pwa-ico div{font-size:13px;color:var(--ink-3);line-height:1.6}
+.pwa-ico b{display:block;font-size:15px;color:var(--ink)}
+
 /* 已結帳又來客人：選營業日的兩顆鈕，日期大、副標小一行 */
 .day-chips .chip{display:flex;flex-direction:column;align-items:flex-start;
   gap:2px;line-height:1.25;font-variant-numeric:tabular-nums}
@@ -874,6 +949,7 @@ textarea{min-height:84px;resize:vertical}
         <img id="uAvatar" class="avatar" alt="">
         <span id="uName"></span>
       </div>
+      <button id="pwaBtn" class="btn btn-sm hidden" title="把這個儀錶板加到手機桌面">📲<span class="lbl"> 加到桌面</span></button>
       <button id="refreshBtn" class="btn btn-sm" title="重新整理">↻ 更新</button>
       <button id="logoutBtn" class="btn btn-ghost btn-sm">登出</button>
     </div>
@@ -883,6 +959,7 @@ textarea{min-height:84px;resize:vertical}
         <button class="mode-tab on" data-mode="board">工作留言板</button>
         <!-- 業績分析：只有「幹部」看得到，登入後由程式決定要不要顯示 -->
         <button class="mode-tab hidden" id="perfTab" data-mode="perf">業績分析</button>
+        <button class="mode-tab hidden" id="stockTab" data-mode="stock">庫存</button>
       </div>
     </div>
   </header>
@@ -907,6 +984,7 @@ textarea{min-height:84px;resize:vertical}
 
     <div id="salesView" class="hidden"></div>
     <div id="perfView" class="hidden"></div>
+    <div id="stockView" class="hidden"></div>
   </main>
 </div>
 
@@ -914,7 +992,7 @@ textarea{min-height:84px;resize:vertical}
 <div id="toastHost"></div>
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="app.js?v=6.0"></script>
-<script src="sales.js?v=6.0"></script>
+<script src="app.js?v=6.1"></script>
+<script src="sales.js?v=6.1"></script>
 </body>
 </html>

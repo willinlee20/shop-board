@@ -122,6 +122,8 @@ const SALE = {
   titles: {},               // kind → 分頁名稱
   rows: { shop: [], online: [], mini: [], dist: [] },
   closes: [],               // 日結紀錄（每間門市每天一筆）
+  shopFrom: '',             // 來店單目前只載到這一天以後（空＝全部都載了）
+  shopFull: false,          // 來店單已經整張載完了嗎
   notices: [],              // 公告（主管發的，全部同仁都看得到）
   pickStage: null,          // 網路應收待結的階段篩選（null＝全部）
   lists: { staff: [], mini: [], dist: [] },
@@ -227,17 +229,84 @@ async function loadCloses() {
   }).filter(o => o.id && o['門市'] && o['營業日']);
 }
 
+/* ---- 只載最近幾個月的來店單 ------------------------------------------
+   來店分頁是四張裡面最大的一張（已經三千多列，一天還在長二三十列），
+   每次開頁面整張拉下來大約 1.4 MB，愈用愈慢。
+   日常用得到的只有最近的資料，所以預設只載 SHOP_MONTHS 個月；
+   業績分析和查詢要看更早的，再用 ensureFullShop() 補載一次就好。
+
+   其他三張分頁（網路／小賣／經銷）**一律整張載**——
+   應收待結在那三張，有可能掛著半年前還沒結的帳，
+   切掉的話錢就從畫面上消失了，那比慢更危險。                        */
+const SHOP_MONTHS = 3;
+
+/** 幾個月前的今天，yyyy-mm-dd */
+function monthsAgo(n) {
+  const d = new Date();
+  d.setMonth(d.getMonth() - n);
+  const p = x => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/**
+ * 找出「第一列日期大於等於 cutoff」的試算表列號。
+ * 只讀日期那一欄（很窄），再從那一列開始讀整列，省掉前面幾千列的寬資料。
+ * 回傳的是**最小**的那個列號，所以萬一有人把舊單的日期改成新的（順序亂掉），
+ * 只會多載一些，不會漏載。
+ */
+async function firstRowFrom(title, dateCol, cutoff) {
+  const col = await readRange(title, `${dateCol}2:${dateCol}`);
+  for (let i = 0; i < col.length; i++) {
+    const d = String((col[i] || [])[0] || '').trim();
+    if (d && d >= cutoff) return i + 2;
+  }
+  return col.length + 2;            // 全部都比 cutoff 舊，等於沒東西要載
+}
+
+/** 把讀回來的列轉成物件；start 是這批資料在試算表的起始列號 */
+function mapRows(k, rows, start) {
+  return rows.map((r, i) => {
+    const o = { _row: i + start, _kind: k };
+    SH_HEAD[k].forEach((h, ci) => o[h] = r[ci] ?? '');
+    return o;
+  }).filter(o => o.id);
+}
+
+/** 來店單：把更早的資料也補載進來（業績分析、查詢舊資料時用） */
+async function ensureFullShop() {
+  if (SALE.shopFull) return;
+  const t = SALE.titles.shop;
+  const rows = await readRange(t, `A2:${lastCol('shop')}`);
+  SALE.rows.shop = mapRows('shop', rows, 2);
+  SALE.shopFull = true;
+  SALE.shopFrom = '';
+}
+
+/**
+ * 讀四張銷售分頁。
+ *
+ * ⚠ 範圍一律開放結尾（`A2:Y`、`A{n}:Y`），**絕對不要寫死讀到第幾列**。
+ *   v5.9 就是吃過這個虧：寫死 `A2:Y3000`，分頁長到 3017 列之後，
+ *   16:08 以後的單在前台<b>整批看不見</b>，而且沒有任何錯誤訊息。
+ *
+ * 來店那張例外的是**起點**不是終點——只從三個月前那一列開始讀，
+ * 終點照樣是開放的。更早的由 ensureFullShop() 補。
+ */
 async function loadSales() {
   for (const k of Object.keys(SH_HEAD)) {
     const t = SALE.titles[k];
-    // 不寫死讀到第幾列——寫死的話資料長過那個數字，後面的單就會<b>整批看不見</b>，
+    // 不寫死讀到第幾列——寫死的話資料長過那個數字，後面的單就會整批看不見，
     // 而且試算表裡明明有，最難查。開放結尾的範圍會一路讀到最後一筆有資料的列。
+    if (k === 'shop' && !SALE.shopFull) {
+      const cut = monthsAgo(SHOP_MONTHS);
+      const start = await firstRowFrom(t, 'B', cut);       // B 欄＝訂單日期
+      const rows = await readRange(t, `A${start}:${lastCol(k)}`);
+      SALE.rows.shop = mapRows(k, rows, start);
+      SALE.shopFrom = cut;
+      continue;
+    }
     const rows = await readRange(t, `A2:${lastCol(k)}`);
-    SALE.rows[k] = rows.map((r, i) => {
-      const o = { _row: i + 2, _kind: k };
-      SH_HEAD[k].forEach((h, ci) => o[h] = r[ci] ?? '');
-      return o;
-    }).filter(o => o.id);
+    SALE.rows[k] = mapRows(k, rows, 2);
   }
   await loadCloses();
 
@@ -381,6 +450,7 @@ window.onAfterRefresh = async () => {
     await loadCloses();
     if (SALE.mode === 'sales' && SALE.view === 'home') renderSales();
   } catch (e) { console.warn('重抓日結失敗', e); }
+  if (SALE.mode === 'stock') { renderStock(); return; }
   if (SALE.mode !== 'perf') return;
   try { await loadSales(); renderPerf(); } catch (e) { console.warn('業績分析重算失敗', e); }
 };
@@ -388,28 +458,52 @@ window.onAfterRefresh = async () => {
 /** 「業績分析」分頁只有董事和店長看得到。名單是登入後才讀到的，所以要在這裡再同步一次 */
 function syncPerfTab() {
   const t = $('perfTab');
-  if (!t) return;
-  const ok = canSeePerf();
-  t.classList.toggle('hidden', !ok);
-  if (!ok && SALE.mode === 'perf') setMode('sales');
+  if (t) {
+    const ok = canSeePerf();
+    t.classList.toggle('hidden', !ok);
+    if (!ok && SALE.mode === 'perf') setMode('sales');
+  }
+  // 庫存頁可以直接改數字，所以只開給董事，店長也看不到
+  const k = $('stockTab');
+  if (k) {
+    const ok2 = canSeeAll();
+    k.classList.toggle('hidden', !ok2);
+    if (!ok2 && SALE.mode === 'stock') setMode('sales');
+  }
 }
 function setMode(m) {
   // 職位欄沒填的人就算想辦法切到業績分析，也一律退回銷售紀錄
   if (m === 'perf' && !canSeePerf()) m = 'sales';
+  if (m === 'stock' && !canSeeAll()) m = 'sales';
   SALE.mode = m;
   document.querySelectorAll('.mode-tab').forEach(x => x.classList.toggle('on', x.dataset.mode === m));
   $('boardView').classList.toggle('hidden', m !== 'board');
   $('salesView').classList.toggle('hidden', m !== 'sales');
   if ($('perfView')) $('perfView').classList.toggle('hidden', m !== 'perf');
+  if ($('stockView')) $('stockView').classList.toggle('hidden', m !== 'stock');
   if (m === 'sales') renderSalesView();
-  if (m === 'perf') renderPerf();
+  if (m === 'perf') withFullShop(renderPerf);
+  if (m === 'stock') renderStock();
+}
+
+/**
+ * 業績分析和查詢要看三個月以前的來店單，所以進去之前先把舊資料補載回來。
+ * 只會真的抓一次，抓完 shopFull 就是 true 了。
+ */
+async function withFullShop(run) {
+  if (SALE.shopFull) return run();
+  const host = $('salesView') || $('perfView');
+  if (host) host.innerHTML = `<div class="empty">正在載入更早的資料…</div>`;
+  try { await ensureFullShop(); }
+  catch (e) { alert('載入更早的資料失敗：\n' + e.message); }
+  run();
 }
 
 /* ----------------------------- 畫面分派 -------------------------------- */
 function renderSalesView() {
   const v = SALE.view;
   if (v === 'new') return renderNewPicker();
-  if (v === 'query') return renderQuery();
+  if (v === 'query') return withFullShop(renderQuery);
   if (v === 'shoplog') return renderShopLog();
   if (v === 'health') return renderHealth();
   if (v.startsWith('recv-')) return reRenderRecv(v.slice(5));
@@ -689,7 +783,7 @@ document.addEventListener('click', e => {
   const v = b.dataset.sv;
   if (v === 'new') return renderNewPicker();
   if (v === 'home') { SALE.view = 'home'; return renderSales(); }
-  if (v === 'query') return renderQuery();
+  if (v === 'query') { SALE.view = 'query'; return withFullShop(renderQuery); }
   if (v === 'shoplog') return renderShopLog();
   if (v === 'health') return renderHealth();
   if (v.startsWith('recv-')) return renderRecv(v.slice(5));
@@ -1850,7 +1944,11 @@ function renderShopLog() {
 
   $('salesView').innerHTML = backBar('來店銷售紀錄') + todayPanel() + shopPerf() +
     (rows.length ? body : `<div class="empty">沒有待顯示的來店銷售紀錄</div>`) +
-    (hidden ? `<div class="hint-row" style="margin-top:12px">另有 ${hidden} 筆已收起（試算表裡還在，「查詢」查得到）</div>` : '');
+    (hidden ? `<div class="hint-row" style="margin-top:12px">另有 ${hidden} 筆已收起（試算表裡還在，「查詢」查得到）</div>` : '') +
+    // 為了開得快，平常只抓近三個月的來店單。更早的要到「查詢」或「業績分析」才會補載
+    (SALE.shopFull ? '' : `<div class="hint-row" style="margin-top:8px">
+      這一頁只放近 <b>${SHOP_MONTHS}</b> 個月（${sEsc(SALE.shopFrom || '')} 以後）的來店單，開起來比較快。<br>
+      更早的單在「<b>查詢</b>」和「<b>業績分析</b>」裡都查得到，進去的時候會自動把舊資料補載回來。</div>`);
   wireShopLog();
 }
 
@@ -3525,4 +3623,401 @@ async function reopenDay(store) {
     await loadSales(); redrawAfterClose();
     toast('已取消日結', 'ok');
   } catch (err) { alert('失敗：\n' + err.message); }
+}
+
+/* ========================= 庫存（只有董事看得到） =======================
+   平常是唯讀的，要改數字得先開「修改庫存模式」——不是一進來就能改，
+   免得在手機上滑一滑不小心改到。改完會先給你看「改前 → 改後」，
+   按了確定才寫回試算表，而且每一格都會記一筆到「StockLog庫存修改」。
+
+   ⚠ 公式格一律跳過不寫（例如總數如果是 =D+E+F+G）。
+      蓋掉公式等於把那一列的自動計算砍掉，之後每一筆進出都要手改。   */
+
+const STOCK_LOG_SHEET = 'StockLog庫存修改';
+const STOCK_LOG_HEAD = ['id', '時間', '修改者', '分類', '產品名稱', '產品規格',
+                        '欄位', '改前', '改後', '差額', '說明'];
+const STOCK_LOG_LAST = 'K';
+
+/** 庫存頁要顯示／可以編輯的那幾欄，照試算表的順序 */
+const stkCols = () => [
+  // 標題用短名（三重／西門），不然手機橫的擠不下六欄
+  ...CONFIG.STORES.map(s => ({ col: s.col, label: srcLabel(s.col), full: s.label })),
+  { col: CONFIG.H.reserve, label: '預定', full: '預定專區' },
+  { col: CONFIG.H.warehouse, label: '總倉', full: '總倉數量' }
+];
+
+function stkState() {
+  if (!SALE.stk) SALE.stk = { q: '', cat: '全部', edit: false, dirty: {} };
+  return SALE.stk;
+}
+const stkKey = (row, col) => row + '\u0000' + col;
+const stkDirtyCount = () => Object.keys(stkState().dirty).length;
+
+/** 目前畫面上要列出來的品項 */
+function stkRows() {
+  const st = stkState(), q = normHead(st.q).toLowerCase();
+  return (S.products.rows || []).filter(p => {
+    if (st.cat !== '全部' && p.cat !== st.cat) return false;
+    if (!q) return true;
+    return normHead(p.name).toLowerCase().includes(q)
+      || normHead(p.spec).toLowerCase().includes(q)
+      || normHead(p.cat).toLowerCase().includes(q);
+  });
+}
+
+function renderStock() {
+  if (!canSeeAll()) return setMode('sales');
+  const host = $('stockView');
+  if (!host) return;
+  const st = stkState();
+  const cols = stkCols();
+  const all = stkRows();
+  const rows = all.slice(0, 300);          // 一次畫太多手機會卡，超過的請用搜尋縮小
+  const cats = ['全部'].concat(S.products.cats || []);
+  const n = stkDirtyCount();
+
+  host.innerHTML = `
+    <div class="pf-head"><h2>庫存</h2>
+      <span class="pf-tag">🔒 只有${sEsc(SALES.ROLE_FULL)}看得到</span></div>
+
+    <input id="stkQ" type="search" value="${sEsc(st.q)}" placeholder="搜尋產品名稱或規格…" autocomplete="off">
+    <div class="stk-bar">
+      <button class="btn btn-sm${st.edit ? ' btn-danger' : ''}" id="stkEdit">
+        ${st.edit ? '🔓 修改模式（開啟中）' : '🔒 修改庫存模式'}</button>
+      <button class="btn btn-sm btn-primary" id="stkNew">＋ 新增品項</button>
+    </div>
+    ${st.edit
+      ? `<div class="alert-box">🔓 <b>修改模式開啟中</b>　直接點數字就能改。改完按下面的「儲存」才會寫回試算表。<br>
+          <span style="font-weight:400;font-size:13px">這裡是<b>直接設定成新的數字</b>，不是加減。
+          盤點對不上、或是要修正錯誤才用；正常進出貨請走銷售單和備貨單，才有紀錄可查。</span></div>`
+      : `<div class="hint-row">目前是<b>唯讀</b>。要改數字請先按「🔒 修改庫存模式」。</div>`}
+
+    <div class="cats-row">${cats.map(c =>
+      `<button class="cat${c === st.cat ? ' on' : ''}" data-stkcat="${sEsc(c)}">${sEsc(c)}</button>`).join('')}</div>
+
+    <div class="stk-meta">共 <b>${all.length}</b> 個品項${
+      all.length > rows.length ? `　·　只畫前 ${rows.length} 個，請用搜尋縮小範圍` : ''}
+      <span class="stk-swipe">　·　表格可以左右滑</span></div>
+
+    <div class="stk-scroll"><table class="stk-table${st.edit ? ' editing' : ''}">
+      <thead><tr><th>品項</th>${cols.map(c =>
+        `<th class="n" title="${sEsc(c.full || c.label)}">${sEsc(c.label)}</th>`).join('')}
+        <th class="n">總數</th></tr></thead>
+      <tbody>${rows.map(p => stkRow(p, cols, st)).join('')}</tbody>
+    </table></div>
+    ${rows.length ? '' : '<div class="empty">找不到符合的品項</div>'}
+
+    ${st.edit ? `<div class="stk-save${n ? ' has' : ''}">
+      <span>${n ? `<b>${n}</b> 格有變更` : '還沒有任何變更'}</span>
+      <span class="sp">
+        <button class="btn btn-sm" id="stkCancel"${n ? '' : ' disabled'}>放棄變更</button>
+        <button class="btn btn-sm btn-primary" id="stkSave"${n ? '' : ' disabled'}>儲存並寫回試算表</button>
+      </span></div>` : ''}
+
+    <div class="pf-note"><b>這一頁在做什麼</b>
+      <p>直接看和改 <b>${sEsc(S.productTitle)}</b> 的庫存數字。平常唯讀，開了修改模式才能動。<br>
+      <b>有公式的格子會跳過不寫</b>（例如總數是 <code>=D+E+F+G</code> 的話）——蓋掉公式等於把那一列的自動計算砍掉。<br>
+      每改一格都會記一筆到 <b>${sEsc(STOCK_LOG_SHEET)}</b>：誰、什麼時候、哪一格、從多少改成多少。</p></div>`;
+  wireStock();
+}
+
+function stkRow(p, cols, st) {
+  const tot = cols.reduce((a, c) => a + (Number(p.nums[c.col]) || 0), 0);
+  return `<tr>
+    <td class="stk-nm"><b>${sEsc(p.name)}</b>${p.spec ? `<i>${sEsc(p.spec)}</i>` : ''}</td>
+    ${cols.map(c => {
+      const key = stkKey(p.sheetRow, c.col);
+      const cur = st.dirty[key];
+      const was = Number(p.nums[c.col]) || 0;
+      const isF = !!p.formula[c.col];
+      if (!st.edit) return `<td class="n${was <= 0 ? ' zero' : ''}">${was}</td>`;
+      if (isF) return `<td class="n fx" title="這一格是公式，不能在這裡改">${was}<i>公式</i></td>`;
+      return `<td class="n"><input class="stk-in${cur !== undefined ? ' dirty' : ''}" type="number"
+        inputmode="numeric" step="1" value="${cur !== undefined ? cur : was}"
+        data-row="${p.sheetRow}" data-col="${sEsc(c.col)}" data-was="${was}"></td>`;
+    }).join('')}
+    <td class="n tot">${tot}</td>
+  </tr>`;
+}
+
+function wireStock() {
+  const st = stkState();
+  const q = $('stkQ');
+  if (q) {
+    let t = null;
+    q.oninput = e => { st.q = e.target.value; clearTimeout(t); t = setTimeout(renderStock, 150); };
+  }
+  document.querySelectorAll('#stockView [data-stkcat]').forEach(b => b.onclick = () => {
+    st.cat = b.dataset.stkcat; renderStock();
+  });
+  const ed = $('stkEdit');
+  if (ed) ed.onclick = async () => {
+    if (st.edit && stkDirtyCount()) {
+      if (!await confirmModal({ title: '還有沒存的變更', danger: true,
+        lines: `<p>有 <b>${stkDirtyCount()}</b> 格改了還沒儲存，關掉修改模式會<b>全部放棄</b>。</p>`,
+        okText: '確定，放棄變更' })) return;
+    }
+    st.edit = !st.edit; st.dirty = {}; renderStock();
+  };
+  const nw = $('stkNew');
+  if (nw) nw.onclick = openNewProduct;
+  document.querySelectorAll('#stockView .stk-in').forEach(el => el.oninput = () => {
+    const key = stkKey(+el.dataset.row, el.dataset.col);
+    const was = Number(el.dataset.was) || 0;
+    const now = Math.round(Number(el.value));
+    if (el.value === '' || isNaN(now) || now === was) delete st.dirty[key];
+    else st.dirty[key] = now;
+    el.classList.toggle('dirty', st.dirty[key] !== undefined);
+    const bar = document.querySelector('#stockView .stk-save');
+    if (bar) {
+      const n = stkDirtyCount();
+      bar.classList.toggle('has', !!n);
+      bar.querySelector('span').innerHTML = n ? `<b>${n}</b> 格有變更` : '還沒有任何變更';
+      bar.querySelectorAll('button').forEach(b => b.disabled = !n);
+    }
+  });
+  const cancel = $('stkCancel');
+  if (cancel) cancel.onclick = () => { st.dirty = {}; renderStock(); };
+  const save = $('stkSave');
+  if (save) save.onclick = saveStock;
+}
+
+/** 把這次的變更整理成一筆一筆，好讓人核對、也好寫 log */
+function stkChanges() {
+  const st = stkState(), out = [];
+  Object.keys(st.dirty).forEach(key => {
+    const [rowS, col] = key.split('\u0000');
+    const p = S.products.byRow.get(+rowS);
+    if (!p) return;
+    const was = Number(p.nums[col]) || 0, now = st.dirty[key];
+    if (was === now) return;
+    out.push({ p, col, was, now, diff: now - was });
+  });
+  return out.sort((a, b) => a.p.sheetRow - b.p.sheetRow);
+}
+
+async function saveStock() {
+  const list = stkChanges();
+  if (!list.length) return;
+  const cols = S.products.cols, title = S.productTitle;
+
+  const ok = await confirmModal({
+    title: `確認把這 ${list.length} 格寫回庫存表？`,
+    lines: `<p style="font-size:14px;color:var(--ink-2)">改前 → 改後：</p>
+      <pre class="pre">${esc(list.map(c =>
+        `・${c.p.label}　${srcLabel(c.col)}　${c.was} → ${c.now}　(${c.diff > 0 ? '+' : ''}${c.diff})`
+      ).join('\n'))}</pre>
+      <div class="alert-box">這是<b>直接設定成新的數字</b>，不是加減，也<b>不會</b>產生任何銷售單或備貨單。<br>
+        <span style="font-weight:400;font-size:13px">每一格都會記一筆到「${sEsc(STOCK_LOG_SHEET)}」，
+        記下是 <b>${sEsc(userName())}</b> 改的。</span></div>`,
+    okText: '確定，寫回去'
+  });
+  if (!ok) return;
+
+  const btn = $('stkSave');
+  if (btn) { btn.disabled = true; btn.textContent = '寫入中…'; }
+  try {
+    // 1) 寫庫存表。公式格在畫面上就擋掉了，這裡再擋一次
+    const data = [];
+    const touched = new Set();
+    for (const c of list) {
+      if (c.p.formula[c.col]) continue;
+      if (cols[c.col] === undefined) continue;
+      data.push({ range: `'${title}'!${colLetter(cols[c.col])}${c.p.sheetRow}`, values: [[c.now]] });
+      touched.add(c.p.sheetRow);
+    }
+    // 2) 總數如果是手打的數字就幫它重算；是公式就別碰
+    const parts = [...CONFIG.STORES.map(s => s.col), CONFIG.H.reserve, CONFIG.H.warehouse];
+    if (cols[CONFIG.H.total] !== undefined) {
+      for (const row of touched) {
+        const p = S.products.byRow.get(row);
+        if (!p || p.formula[CONFIG.H.total]) continue;
+        let t = 0;
+        parts.forEach(h => {
+          const key = stkKey(row, h);
+          const v = stkState().dirty[key];
+          t += (v !== undefined ? v : (Number(p.nums[h]) || 0));
+        });
+        data.push({ range: `'${title}'!${colLetter(cols[CONFIG.H.total])}${row}`, values: [[t]] });
+      }
+    }
+    if (data.length) await writeRanges(data);
+
+    // 3) 寫紀錄。寫失敗不擋——庫存已經改好了，紀錄沒寫到只提醒一聲
+    try { await logStock(list); }
+    catch (e) { alert('庫存已經改好了，但「' + STOCK_LOG_SHEET + '」沒寫成功：\n' + e.message); }
+
+    stkState().dirty = {};
+    await loadProducts();
+    renderStock();
+    toast(`已更新 ${list.length} 格庫存`, 'ok');
+  } catch (err) {
+    alert('寫入失敗：\n\n' + err.message + '\n\n庫存表可能只寫進去一部分，請重新整理後核對。');
+    if (btn) { btn.disabled = false; btn.textContent = '儲存並寫回試算表'; }
+  }
+}
+
+/** 確定「StockLog庫存修改」存在而且標題列是對的 */
+async function ensureStockLog() {
+  if (SALE._logReady) return;
+  const fields = '?fields=sheets.properties(sheetId,title)';
+  const sheets = (await api(CONFIG.SPREADSHEET_ID + fields)).sheets || [];
+  if (!sheets.some(s => s.properties.title === STOCK_LOG_SHEET)) {
+    await api(`${CONFIG.SPREADSHEET_ID}:batchUpdate`, {
+      method: 'POST',
+      body: JSON.stringify({ requests: [{ addSheet: { properties: { title: STOCK_LOG_SHEET } } }] })
+    });
+  }
+  const hdr = (await readRange(STOCK_LOG_SHEET, `A1:${STOCK_LOG_LAST}1`))[0] || [];
+  if (STOCK_LOG_HEAD.some((h, i) => String(hdr[i] || '') !== h)) {
+    await writeRanges([{ range: `'${STOCK_LOG_SHEET}'!A1:${STOCK_LOG_LAST}1`, values: [STOCK_LOG_HEAD] }]);
+  }
+  SALE._logReady = true;
+}
+
+async function logStock(list, note) {
+  await ensureStockLog();
+  const when = nowStr(), who = userName();
+  const values = list.map(c => {
+    const v = new Array(STOCK_LOG_HEAD.length).fill('');
+    const set = (k, x) => { v[STOCK_LOG_HEAD.indexOf(k)] = x; };
+    set('id', 'G' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase());
+    set('時間', when); set('修改者', who);
+    set('分類', c.p.cat); set('產品名稱', c.p.name); set('產品規格', c.p.spec);
+    set('欄位', srcLabel(c.col)); set('改前', c.was); set('改後', c.now);
+    set('差額', c.diff); set('說明', note || '庫存頁手動修改');
+    return v;
+  });
+  await api(`${CONFIG.SPREADSHEET_ID}/values/${rangeOf(STOCK_LOG_SHEET, 'A1')}:append`
+    + '?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
+    { method: 'POST', body: JSON.stringify({ values }) });
+}
+
+/** 庫存表下一個空白列。看「產品名稱」那一欄填到哪裡為止 */
+async function nextProductRow() {
+  const c = colLetter(S.products.cols[CONFIG.H.name]);
+  const col = await readRange(S.productTitle, `${c}2:${c}`);
+  let last = 1;
+  for (let i = 0; i < col.length; i++) if (String((col[i] || [])[0] || '').trim()) last = i + 2;
+  return last + 1;
+}
+/** 寫一整列。要寫公式的時候得用 USER_ENTERED，不然公式會被當成純文字存進去 */
+async function writeRow(title, row, values, userEntered) {
+  const last = colLetter(values.length - 1);
+  return api(`${CONFIG.SPREADSHEET_ID}/values/${rangeOf(title, `A${row}:${last}${row}`)}`
+    + `?valueInputOption=${userEntered ? 'USER_ENTERED' : 'RAW'}`,
+    { method: 'PUT', body: JSON.stringify({ values: [values] }) });
+}
+
+/* ---- 新增品項 --------------------------------------------------------
+   直接在庫存表最下面加一列。只填得到基本欄位和起始數量，
+   其他欄位（公式、備註之類）留空，要的話再去試算表補。            */
+function openNewProduct() {
+  if (!canSeeAll()) return alert(`只有職位填「${SALES.ROLE_FULL}」的人可以新增品項。`);
+  const cols = stkCols();
+  const cats = S.products.cats || [];
+  const host = $('modalHost');
+  host.innerHTML = `<div class="modal"><div class="sheet" style="max-width:520px">
+      <div class="sheet-head"><h2>新增品項</h2>
+        <button class="btn btn-ghost" id="npClose">✕</button></div>
+      <div class="sheet-body">
+        <div class="field"><label>分類</label>
+          <input type="text" id="npCat" list="npCats" placeholder="例如：加熱菸">
+          <datalist id="npCats">${cats.map(c => `<option value="${sEsc(c)}">`).join('')}</datalist>
+          <div class="hint-row">打現有的分類會歸到那一類，打新的就會多一個分類</div></div>
+        <div class="field"><label>產品名稱 <span class="req">*</span></label>
+          <input type="text" id="npName" placeholder="例如：TEREA"></div>
+        <div class="field"><label>產品規格</label>
+          <input type="text" id="npSpec" placeholder="例如：柔和"></div>
+        <div class="field"><label>起始庫存</label>
+          <div class="meet-grid">
+            ${cols.map(c => `<div><label>${sEsc(c.label)}</label>
+              <input type="number" inputmode="numeric" step="1" class="npQ" data-col="${sEsc(c.col)}" value="0"></div>`).join('')}
+          </div></div>
+        <div class="field"><label>售價 / 成本</label>
+          <div class="meet-grid">
+            <div><label>售價</label><input type="number" inputmode="numeric" step="1" id="npPrice" placeholder="0"></div>
+            <div><label>成本</label><input type="number" inputmode="numeric" step="1" id="npCost" placeholder="0"></div>
+          </div></div>
+        <div class="hint-row">新增之後會加在「${sEsc(S.productTitle)}」最下面一列，
+          並記一筆到「${sEsc(STOCK_LOG_SHEET)}」。名稱＋規格是系統認產品的依據，取好就盡量不要再改。</div>
+      </div>
+      <div class="sheet-foot">
+        <button class="btn" id="npCancel">取消</button>
+        <button class="btn btn-primary" id="npSave">新增</button>
+      </div></div></div>`;
+  const close = () => { host.innerHTML = ''; };
+  $('npClose').onclick = $('npCancel').onclick = close;
+  $('npSave').onclick = async () => {
+    const name = $('npName').value.trim(), spec = $('npSpec').value.trim();
+    const cat = $('npCat').value.trim();
+    if (!name) return alert('請填產品名稱');
+    // 名稱＋規格是系統認產品的身分，重複的話扣庫存會扣錯那一列
+    const dup = (S.products.rows || []).find(p =>
+      normHead(p.name).toLowerCase() === normHead(name).toLowerCase()
+      && normHead(p.spec).toLowerCase() === normHead(spec).toLowerCase());
+    if (dup) return alert(`庫存表已經有「${dup.label}」了（第 ${dup.sheetRow} 列）。\n\n`
+      + '名稱＋規格是系統認產品的依據，重複的話扣庫存會扣到錯的那一列。\n'
+      + '要改數量請直接在庫存頁改，不要再新增一列。');
+
+    const qty = {};
+    document.querySelectorAll('.npQ').forEach(el => {
+      qty[el.dataset.col] = Math.round(Number(el.value) || 0);
+    });
+    const price = Math.round(Number($('npPrice').value) || 0);
+    const cost = Math.round(Number($('npCost').value) || 0);
+    const tot = Object.values(qty).reduce((a, b) => a + b, 0);
+
+    const ok = await confirmModal({
+      title: '確認新增這個品項？',
+      lines: `<pre class="pre">${esc(
+        `分類　　${cat || '（未填）'}\n名稱　　${name}\n規格　　${spec || '（無）'}\n`
+        + stkCols().map(c => `${c.label}　${qty[c.col] || 0}`).join('\n')
+        + `\n總數　　${tot}\n售價　　${price || 0}\n成本　　${cost || 0}`)}</pre>
+        <div class="alert-box">會加在「${sEsc(S.productTitle)}」最下面一列。
+          <span style="display:block;font-weight:400;font-size:13px">
+          如果那張表右邊有合計公式，新的這一列可能要自己把公式往下拉一格。</span></div>`,
+      okText: '確定，新增'
+    });
+    if (!ok) return;
+
+    const btn = $('npSave');
+    btn.disabled = true; btn.textContent = '新增中…';
+    try {
+      const cmap = S.products.cols;
+      const width = Math.max(...Object.values(cmap)) + 1;
+      const v = new Array(width).fill('');
+      const put = (h, x) => { if (cmap[h] !== undefined) v[cmap[h]] = x; };
+      put(CONFIG.H.category, cat); put(CONFIG.H.name, name); put(CONFIG.H.spec, spec);
+      stkCols().forEach(c => put(c.col, qty[c.col] || 0));
+      if (price) put(CONFIG.H.price, price);
+      if (cost) put('成本', cost);
+
+      // 自己算出要寫哪一列，不用 append。
+      // 庫存表右邊還有成本小計那幾格（N~R），append 會去猜「表格」的範圍，
+      // 猜錯就可能插到奇怪的地方；直接指定列號最穩。
+      const row = await nextProductRow();
+
+      // 現有品項的總數如果是公式，新的這一列也給公式，不然整欄會一半公式一半數字，
+      // 以後有人改了庫存，這一列的總數就不會跟著動。
+      const useFormula = (S.products.rows || []).some(p => p.formula[CONFIG.H.total]);
+      if (cmap[CONFIG.H.total] !== undefined) {
+        put(CONFIG.H.total, useFormula
+          ? '=' + stkCols().map(c => colLetter(cmap[c.col]) + row).join('+')
+          : tot);
+      }
+      await writeRow(S.productTitle, row, v, useFormula);
+      try {
+        await logStock([{ p: { cat: cat || UNCAT, name, spec, label: name }, col: CONFIG.H.total,
+                          was: 0, now: tot, diff: tot }], '新增品項');
+      } catch (e) { console.warn('寫庫存紀錄失敗', e); }
+      close();
+      await loadProducts();
+      renderStock();
+      toast(`已新增「${spec ? name + ' ' + spec : name}」`, 'ok');
+    } catch (err) {
+      alert('新增失敗：\n\n' + err.message);
+      btn.disabled = false; btn.textContent = '新增';
+    }
+  };
 }
